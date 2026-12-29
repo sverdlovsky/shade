@@ -1,0 +1,83 @@
+# Shade
+
+Discord bot built on `discord.py` that talks through the DeepSeek API and keeps long-term memory in local files.
+
+## Features
+
+- Replies to every text message from people in channels and direct messages; no mention is required.
+- Replies in the language of the person it is talking to.
+- Keeps the working conversation context in memory and resets it at `04:00` in the `TIMEZONE` time zone.
+- Writes messages to `context/<channel_id>/<YYYY-MM-DD>` in the format `HH:MM<TAB>username<TAB>text`.
+- Gives the model these tools:
+  - `read_history` reads channel history strictly older than the current message, saves only new messages for the current day and returns them once without duplicates; pending live messages are excluded;
+  - `list_users`, `read_user`, `write_user` for user profiles;
+  - `list_titles`, `read_title`, `write_title` for titles linked to roles;
+  - `list_notes`, `read_note`, `write_note` for the bot's free-form notes.
+- Records memory only by its own judgment; it does not write memory just because a user asks it to.
+- Does not use reasoning, images or other modalities: text and function calling only.
+- Limits token use: history limits, document size, tool rounds, per-user message rate and channel queue length.
+- Stores all data locally, without S3 or an external database.
+
+See [docs/architecture.md](docs/architecture.md) for details and rationale.
+
+## Running
+
+Requires Python 3.11+.
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+# fill in .env
+set -a
+. ./.env
+set +a
+python bot.py
+```
+
+The `.env` file is not read automatically: the bot takes settings only from environment variables. You can also pass them through systemd, Docker or another secret manager.
+
+### Environment variables
+
+Required:
+
+| Variable | Purpose |
+|---|---|
+| `DISCORD_TOKEN` | Bot token from the Discord Developer Portal |
+| `DEEPSEEK_API_KEY` | DeepSeek API key |
+| `DEEPSEEK_MODEL` | Exact ID of a text non-reasoning model with function calling support |
+
+Other parameters and default values are listed in [.env.example](.env.example) and in the documentation.
+
+### Discord setup
+
+In the Discord Developer Portal, enable these privileged intents for the application:
+
+- **Message Content Intent** - without it the bot cannot see message text;
+- **Server Members Intent** - needed to look up users by username in profile tools.
+
+The bot needs these permissions: View Channels, Read Message History and Send Messages. For reading history and replying in a specific channel, it must have these permissions in that channel.
+
+The bot replies to all text messages from people where it can see their content. Messages from other bots, empty text and attachments without text are ignored. There are no prefix commands or slash commands yet.
+
+### Model
+
+`DEEPSEEK_MODEL` must point to a **non-reasoning** DeepSeek text model that supports tool calling. The adapter sends only text messages and function schemas, does not pass reasoning parameters and rejects a response if the provider still returns `reasoning_content`.
+
+## Data
+
+By default everything lives in `./data` (`DATA_DIR`):
+
+```mermaid
+flowchart TD
+    DATA[DATA_DIR] --> CTX[context/channel_id/YYYY-MM-DD - TSV for the model]
+    DATA --> STATE[state/context/channel_id/YYYY-MM-DD.jsonl - service journal]
+    DATA --> USERS[users/user_id.md]
+    DATA --> TITLES[titles/role_id.md]
+    DATA --> NOTES[notes/key.md]
+```
+
+`context` and `state` form a linked pair. Context files must not be edited manually: on the first access to a day after startup they are checked and, if needed, rebuilt from the service journal. See the documentation for details.
+
+To back up the data, it is enough to save the whole `DATA_DIR` directory. S3 or another object store can be used only for backups, not as the live database.
