@@ -820,6 +820,8 @@ class LLMClient:
             kwargs["tool_choice"] = tool_choice
         if self._max_tokens is not None:
             kwargs["max_tokens"] = self._max_tokens
+        # Disable the provider-side reasoning mode explicitly for every request.
+        kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
 
         try:
             response = await self._client.chat.completions.create(

@@ -65,11 +65,11 @@ The restrictions are enforced in code, not only in the system prompt:
 - `content` of all messages must be a string;
 - assistant messages allow only `content` and `tool_calls` of type `function`;
 - images, audio, files, reasoning fields and arbitrary extra keys are dropped or rejected when building the request (`_sanitize_outgoing_messages`);
-- reasoning parameters are not passed;
+- every request explicitly disables provider-side thinking with `extra_body={"thinking": {"type": "disabled"}}`;
 - if the provider still returns a non-empty `reasoning_content`, the response is treated as a configuration error and does not enter the context;
 - non-text `content` in a response is an error.
 
-The model is set by `DEEPSEEK_MODEL`. It must be the ID of a non-reasoning text model with function calling support: the code cannot guess the mode of a specific provider. If the model has a separate reasoning mode, it must be disabled on the model or account side.
+The model is set by `DEEPSEEK_MODEL`. It must be a text model with function calling support that accepts the `thinking` disabled flag. The adapter sends that flag on every request, so models with an optional thinking mode do not need to be switched manually in the account settings.
 
 Tools are described by static JSON schemas (`build_tool_schemas`). The schemas do not change between requests so that the prefix cache is not broken.
 

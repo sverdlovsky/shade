@@ -46,7 +46,7 @@ Required:
 |---|---|
 | `DISCORD_TOKEN` | Bot token from the Discord Developer Portal |
 | `DEEPSEEK_API_KEY` | DeepSeek API key |
-| `DEEPSEEK_MODEL` | Exact ID of a text non-reasoning model with function calling support |
+| `DEEPSEEK_MODEL` | Exact ID of a text model with function calling support and the `thinking` disabled flag |
 
 Other parameters and default values are listed in [.env.example](.env.example) and in the documentation.
 
@@ -63,7 +63,7 @@ The bot replies to all text messages from people where it can see their content.
 
 ### Model
 
-`DEEPSEEK_MODEL` must point to a **non-reasoning** DeepSeek text model that supports tool calling. The adapter sends only text messages and function schemas, does not pass reasoning parameters and rejects a response if the provider still returns `reasoning_content`.
+`DEEPSEEK_MODEL` must point to a DeepSeek text model that supports tool calling and the `thinking` disabled flag. The adapter sends only text messages and function schemas, explicitly disables thinking with `extra_body={"thinking": {"type": "disabled"}}` on every request, and rejects a response if the provider still returns `reasoning_content`.
 
 ## Data
 
