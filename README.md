@@ -4,7 +4,7 @@ Discord bot built on `discord.py` that talks through the DeepSeek API and keeps 
 
 ## Features
 
-- Replies to every text message from people in channels and direct messages; no mention is required.
+- Replies only when a message starts with its name (`shade` or the Russian spelling of the name) or with a mention of the bot, in channels and direct messages.
 - Replies in the language of the person it is talking to.
 - Keeps the working conversation context in memory and resets it at `04:00` in the `TIMEZONE` time zone.
 - Writes messages to `context/<channel_id>/<YYYY-MM-DD>` in the format `HH:MM<TAB>username<TAB>text`.
@@ -59,7 +59,7 @@ In the Discord Developer Portal, enable these privileged intents for the applica
 
 The bot needs these permissions: View Channels, Read Message History and Send Messages. For reading history and replying in a specific channel, it must have these permissions in that channel.
 
-The bot replies to all text messages from people where it can see their content. Messages from other bots, empty text and attachments without text are ignored. There are no prefix commands or slash commands yet.
+The bot replies only when a text message starts with `shade`, the Russian spelling of the name, or a mention of the bot (`<@bot_id>` or `<@!bot_id>`). The name must be followed by the end of the message or a non-word character, so `shade, hello` and `shade` trigger the bot while `shades` does not. Direct messages follow the same rule. The trigger text stays in the saved message. Messages from other bots, messages without a trigger, empty text and attachments without text are ignored. There are no slash commands yet.
 
 ### Model
 

@@ -34,6 +34,11 @@ ID_RE = re.compile(r"^\d{1,25}$")
 TIME_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 USER_MENTION_RE = re.compile(r"^<@!?(\d+)>$")
 ROLE_MENTION_RE = re.compile(r"^<@&(\d+)>$")
+# "shade" or the Russian spelling of the name, followed by a non-word character or the end.
+TRIGGER_NAME_RE = re.compile(
+    "^(?:shade|\u0448\u0435\u0439\u0434)(?!\\w)",
+    re.IGNORECASE,
+)
 NOTE_SEGMENT_RE = re.compile(r"^[\w-]+$", re.UNICODE)
 H1_RE = re.compile(r"^#[ \t]+(\S.*?)[ \t]*$", re.MULTILINE)
 USER_ID_LINE_RE = re.compile(r"^[ \t]*(?:[-*][ \t]*)?ID:[ \t]*(\d+)[ \t]*$", re.MULTILINE)
@@ -1804,6 +1809,8 @@ class ShadeBot(discord.Client):
             return
         if not isinstance(message.content, str) or not message.content.strip():
             return
+        if not self._is_addressed_to_bot(message.content):
+            return
         if not self._allow_user_message(message.author.id):
             LOG.warning(
                 "User %s exceeded the message limit; message %s skipped",
@@ -1821,6 +1828,15 @@ class ShadeBot(discord.Client):
                 message.channel.id,
                 message.id,
             )
+
+    def _is_addressed_to_bot(self, content: str) -> bool:
+        """Accept only messages that start with the bot name or a bot mention."""
+        if TRIGGER_NAME_RE.match(content):
+            return True
+        if self.user is None:
+            return False
+        user_id = self.user.id
+        return content.startswith(f"<@{user_id}>") or content.startswith(f"<@!{user_id}>")
 
     async def execute_tool(
         self, name: str, raw_arguments: str, ctx: ToolContext
