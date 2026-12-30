@@ -10,9 +10,9 @@ Discord bot built on `discord.py` that talks through the DeepSeek API and keeps 
 - Writes messages to `context/<channel_id>/<YYYY-MM-DD>` in the format `HH:MM<TAB>username<TAB>text`.
 - Gives the model these tools:
   - `read_history` reads channel history strictly older than the current message, saves only new messages for the current day and returns them once without duplicates; pending live messages are excluded;
-  - `list_users`, `read_user`, `write_user` for user profiles;
-  - `list_titles`, `read_title`, `write_title` for titles linked to roles;
-  - `list_notes`, `read_note`, `write_note` for the bot's free-form notes.
+  - `read`, `write`, `edit`, and `grep` work with files and directories only inside `DATA_DIR/memory/`, using relative paths (absolute paths and escapes are rejected);
+  - each memory tool call is announced in the channel as a small gray line such as `-# read titles/833012819867467786.md`.
+- Loads its system prompt from `DATA_DIR/prompts/default.txt` (`{hour}` is replaced with the configured reset hour).
 - Records memory only by its own judgment; it does not write memory just because a user asks it to.
 - Does not use reasoning, images or other modalities: text and function calling only.
 - Limits token use: history limits, document size, tool rounds, per-user message rate and channel queue length.
@@ -55,7 +55,7 @@ Other parameters and default values are listed in [.env.example](.env.example) a
 In the Discord Developer Portal, enable these privileged intents for the application:
 
 - **Message Content Intent** - without it the bot cannot see message text;
-- **Server Members Intent** - needed to look up users by username in profile tools.
+- **Server Members Intent** - enabled so member data is available to the bot.
 
 The bot needs these permissions: View Channels, Read Message History and Send Messages. For reading history and replying in a specific channel, it must have these permissions in that channel.
 
@@ -71,13 +71,16 @@ By default everything lives in `./data` (`DATA_DIR`):
 
 ```mermaid
 flowchart TD
-    DATA[DATA_DIR] --> CTX[context/channel_id/YYYY-MM-DD - TSV for the model]
+    DATA[DATA_DIR] --> PROMPTS[prompts/default.txt - system prompt]
+    DATA --> CTX[context/channel_id/YYYY-MM-DD - TSV for the model]
     DATA --> STATE[state/context/channel_id/YYYY-MM-DD.jsonl - service journal]
-    DATA --> USERS[users/user_id.md]
-    DATA --> TITLES[titles/role_id.md]
-    DATA --> NOTES[notes/key.md]
+    DATA --> MEMORY[memory/ - files available to the model tools]
+    MEMORY --> USERS[users/user_id.md]
+    MEMORY --> TITLES[titles/role_id.md]
+    MEMORY --> NOTES[notes/key.md]
+    MEMORY --> REQUESTS[requests/]
 ```
 
-`context` and `state` form a linked pair. Context files must not be edited manually: on the first access to a day after startup they are checked and, if needed, rebuilt from the service journal. See the documentation for details.
+`context` and `state` form a linked pair. Context files must not be edited manually: on the first access to a day after startup they are checked and, if needed, rebuilt from the service journal. The model can create any directories and files under `memory/` through `read`, `write`, `edit`, and `grep`. See the documentation for details.
 
 To back up the data, it is enough to save the whole `DATA_DIR` directory. S3 or another object store can be used only for backups, not as the live database.
