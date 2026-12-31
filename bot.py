@@ -48,7 +48,9 @@ SYSTEM_PROMPT_RELATIVE_PATH = Path("prompts") / "default.md"
 DEFAULT_SYSTEM_PROMPT = (
     "You are Shade, a text-only participant in a Discord server. "
     "Use the read, write, edit, and grep tools only for files inside your memory "
-    "directory, with paths relative to it."
+    "directory, with paths relative to it. write creates all parent directories "
+    "automatically, so you can create files such as titles/example.md even if the "
+    "directory does not exist yet. The context/ directory is read-only for tools."
 )
 
 
@@ -397,6 +399,7 @@ class FileStore:
             return
         self.root.mkdir(parents=True, exist_ok=True)
         self._memory_root().mkdir(parents=True, exist_ok=True)
+        self._context_root().mkdir(parents=True, exist_ok=True)
         self._worker = asyncio.create_task(self._actor_loop(), name="shade-storage")
 
     async def stop(self) -> None:
@@ -439,30 +442,14 @@ class FileStore:
 
     # ----- context ---------------------------------------------------------
 
-    def _context_paths(self, channel_id: Any, day: date) -> tuple[Path, Path, str, str]:
+    def _context_root(self) -> Path:
+        return (self._memory_root() / "context").resolve(strict=False)
+
+    def _context_paths(self, channel_id: Any, day: date) -> tuple[Path, str, str]:
         channel = _id_string(channel_id, "channel ID")
         day_text = day.isoformat()
-        tsv = self.root / "context" / channel / day_text
-        journal = self.root / "state" / "context" / channel / f"{day_text}.jsonl"
-        return tsv, journal, channel, day_text
-
-    @staticmethod
-    def _journal_line(record: MessageRecord) -> str:
-        payload = {
-            "id": record.id,
-            "time": record.time,
-            "user": record.user,
-            "text": record.text,
-        }
-        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-
-    def _journal_text(self, records: list[MessageRecord]) -> str:
-        if not records:
-            return ""
-        return "".join(self._journal_line(record) + "\n" for record in records)
-
-    def _tsv_text(self, records: list[MessageRecord]) -> str:
-        return "".join(render_record(record) + "\n" for record in records)
+        tsv = self._context_root() / channel / day_text
+        return tsv, channel, day_text
 
     def _read_context_text(self, path: Path) -> str | None:
         try:
@@ -472,64 +459,6 @@ class FileStore:
         except (OSError, UnicodeDecodeError) as exc:
             raise StorageError(f"Failed to read {path}: {exc}") from exc
 
-    def _materialize_tsv(self, path: Path, records: list[MessageRecord]) -> None:
-        content = self._tsv_text(records)
-        existing = self._read_context_text(path)
-        if existing == content:
-            return
-        if not content and existing is None:
-            return
-        atomic_write_text(path, content)
-
-    def _read_journal(self, path: Path) -> list[MessageRecord]:
-        """Read the journal; a damaged tail is dropped and the journal is repaired."""
-        if not path.exists():
-            return []
-        try:
-            raw = path.read_bytes()
-        except OSError as exc:
-            raise StorageError(f"Failed to read journal {path}: {exc}") from exc
-        records: list[MessageRecord] = []
-        seen: set[str] = set()
-        dirty = False
-        lines = raw.splitlines()
-        for index, line in enumerate(lines):
-            if not line.strip():
-                dirty = True
-                continue
-            try:
-                payload = json.loads(line.decode("utf-8"))
-                if not isinstance(payload, dict):
-                    raise ValueError("journal line is not an object")
-                record = normalize_record(
-                    MessageRecord(
-                        id=str(payload["id"]),
-                        time=str(payload["time"]),
-                        user=str(payload["user"]),
-                        text=str(payload["text"]),
-                    )
-                )
-            except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError, StorageError) as exc:
-                # Only the journal tail can be torn (records are appended at
-                # the end). If there is more data after the bad line, it cannot
-                # be silently truncated: that is corruption in the middle.
-                if any(later.strip() for later in lines[index + 1 :]):
-                    raise StorageError(
-                        f"Journal {path} is corrupted in the middle (line {index + 1}). "
-                        "Data after the damaged spot was not removed; restore the journal from a backup."
-                    ) from exc
-                dirty = True
-                break
-            if record.id in seen:
-                dirty = True
-                continue
-            records.append(record)
-            seen.add(record.id)
-        if dirty:
-            LOG.warning("Context journal %s is damaged; only intact records were kept", path)
-            atomic_write_text(path, self._journal_text(records))
-        return records
-
     def _prune_old_days(self, channel: str, day_text: str) -> None:
         """Drop in-memory message IDs for past days of this channel."""
         stale = [key for key in self._seen if key[0] == channel and key[1] < day_text]
@@ -537,38 +466,13 @@ class FileStore:
             self._seen.pop(key, None)
 
     def _ensure_day_loaded(self, channel_id: Any, day: date) -> set[str]:
-        tsv, journal, channel, day_text = self._context_paths(channel_id, day)
+        _tsv, channel, day_text = self._context_paths(channel_id, day)
         key = (channel, day_text)
         self._prune_old_days(channel, day_text)
-        if key in self._seen:
-            return self._seen[key]
-
-        journal_exists = journal.exists()
-        tsv_text = self._read_context_text(tsv)
-        if not journal_exists:
-            if tsv_text and tsv_text.strip():
-                raise StorageError(
-                    f"File {tsv} exists, but the service journal {journal} is missing. "
-                    "Without the journal, duplicates cannot be reliably detected. "
-                    "Restore the journal or remove the context file manually."
-                )
-            self._seen[key] = set()
-            return self._seen[key]
-
-        records = self._read_journal(journal)
-        if not records and tsv_text and tsv_text.strip():
-            raise StorageError(
-                f"Service journal {journal} is empty, while {tsv} contains data. "
-                "Do not edit context files by hand."
-            )
-        self._materialize_tsv(tsv, records)
-        seen = {record.id for record in records}
-        self._seen[key] = seen
-        return seen
+        return self._seen.setdefault(key, set())
 
     def _load_context_sync(self, channel_id: Any, day: date) -> str:
-        self._ensure_day_loaded(channel_id, day)
-        tsv, _journal, _channel, _day_text = self._context_paths(channel_id, day)
+        tsv, _channel, _day_text = self._context_paths(channel_id, day)
         return self._read_context_text(tsv) or ""
 
     def _filter_unseen_sync(
@@ -585,7 +489,7 @@ class FileStore:
     def _append_messages_sync(
         self, channel_id: Any, day: date, candidates: list[MessageRecord]
     ) -> list[MessageRecord]:
-        tsv, journal, channel, day_text = self._context_paths(channel_id, day)
+        tsv, channel, day_text = self._context_paths(channel_id, day)
         key = (channel, day_text)
         base_seen = self._ensure_day_loaded(channel_id, day)
         new_seen = set(base_seen)
@@ -601,16 +505,6 @@ class FileStore:
             return []
 
         try:
-            # Journal first (the source of truth for IDs and recovery), then
-            # the materialized TSV. If a step fails, the TSV is rebuilt from
-            # the journal on the next load.
-            journal.parent.mkdir(parents=True, exist_ok=True)
-            with journal.open("a", encoding="utf-8", newline="\n") as handle:
-                for record in accepted:
-                    handle.write(self._journal_line(record) + "\n")
-                handle.flush()
-                os.fsync(handle.fileno())
-
             tsv.parent.mkdir(parents=True, exist_ok=True)
             with tsv.open("a", encoding="utf-8", newline="\n") as handle:
                 for record in accepted:
@@ -618,7 +512,6 @@ class FileStore:
                 handle.flush()
                 os.fsync(handle.fileno())
         except BaseException:
-            # Force the next call to re-read the journal and restore the TSV.
             self._seen.pop(key, None)
             raise
 
@@ -666,6 +559,13 @@ class FileStore:
             raise ToolError("Path escapes the memory directory.")
         relative = "." if candidate == root else candidate.relative_to(root).as_posix()
         return candidate, relative
+
+    def _ensure_writable_memory_path(self, path: Path, relative: str) -> None:
+        if self._is_within(path, self._context_root()):
+            raise ToolError(
+                f"Path is inside the read-only context directory: {relative}. "
+                "Context files can be read with read and grep, but cannot be written or edited."
+            )
 
     def _memory_read_sync(
         self, raw_path: str, offset: int | None, limit: int | None
@@ -730,6 +630,12 @@ class FileStore:
                 f"of {self.max_document_chars}. Shorten the text."
             )
         path, relative = self._resolve_memory_path(raw_path)
+        self._ensure_writable_memory_path(path, relative)
+        try:
+            # Always make sure every parent directory exists.
+            path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise StorageError(f"Failed to create parent directories for {relative}: {exc}") from exc
         if path.exists() and path.is_dir():
             raise ToolError(f"Cannot write to a directory: {relative}")
         try:
@@ -748,6 +654,7 @@ class FileStore:
         if old_string == new_string:
             raise ToolError("No changes to apply: oldString and newString are identical.")
         path, relative = self._resolve_memory_path(raw_path)
+        self._ensure_writable_memory_path(path, relative)
         if not path.exists():
             raise ToolError(f"File not found: {relative}")
         if path.is_dir():
@@ -1065,7 +972,8 @@ def build_tool_schemas(config: Config) -> list[dict[str, Any]]:
     )
     path_description = (
         "Path relative to the memory directory (for example notes/example.md). "
-        "Absolute paths and paths outside memory/ are forbidden."
+        "Absolute paths and paths outside memory/ are forbidden. "
+        "The context/ directory is read-only: read and grep can access it, write and edit cannot."
     )
     return [
         _schema(
@@ -1116,7 +1024,9 @@ def build_tool_schemas(config: Config) -> list[dict[str, Any]]:
             "write",
             "Creates or completely replaces a UTF-8 file inside the memory directory. "
             "Paths are relative to memory/ and must stay inside it; absolute paths are forbidden. "
-            "Missing parent directories are created. The path must not be a directory. "
+            "All parent directories for the file are created automatically, even if they do not "
+            "exist (for example, writing titles/foo.md creates titles/ automatically). "
+            "The path must not be a directory, and the context/ directory is read-only. "
             f"The maximum file size is {config.max_document_chars} characters.",
             {
                 "filePath": {"type": "string", "description": path_description},
@@ -1128,6 +1038,7 @@ def build_tool_schemas(config: Config) -> list[dict[str, Any]]:
             "edit",
             "Replaces an exact text fragment in a file inside the memory directory. "
             "Paths are relative to memory/ and must stay inside it; absolute paths are forbidden. "
+            "The context/ directory is read-only and cannot be edited. "
             "The path must be an existing file, not a directory. oldString must occur exactly "
             "once unless replaceAll is true. Read the file before editing it.",
             {
@@ -1756,22 +1667,28 @@ class ShadeBot(discord.Client):
         return content.startswith(f"<@{user_id}>") or content.startswith(f"<@!{user_id}>")
 
     @staticmethod
-    def _tool_notice_target(name: str, args: dict[str, Any]) -> str:
+    def _notice_part(value: Any, fallback: str = "?") -> str:
+        if value is None:
+            return fallback
+        # Keep the notice on one short line; never include file contents.
+        text = " ".join(str(value).splitlines()).strip()
+        return (text or fallback)[:200]
+
+    @classmethod
+    def _tool_notice_text(cls, name: str, args: dict[str, Any]) -> str:
         if name == "grep":
             value = args.get("path")
             target = value if isinstance(value, str) and value.strip() else "."
-        elif name in {"read", "write", "edit"}:
+            pattern = args.get("pattern")
+            target_text = cls._notice_part(target, ".")
+            pattern_text = cls._notice_part(pattern, "?")
+            return f"-# grep {target_text} {pattern_text}"
+        if name in {"read", "write", "edit"}:
             value = args.get("filePath")
             if value is None:
                 value = args.get("path")
-            target = value if isinstance(value, str) and value.strip() else "?"
-        else:
-            target = "history"
-        # Keep the notice on one short line; never include file contents.
-        target = " ".join(str(target).splitlines()).strip()
-        if not target:
-            target = "?"
-        return target[:200]
+            return f"-# {name} {cls._notice_part(value)}"
+        return f"-# {name} {cls._notice_part('history', 'history')}"
 
     async def _send_tool_notice(
         self, name: str, args: dict[str, Any], ctx: ToolContext
@@ -1784,7 +1701,7 @@ class ShadeBot(discord.Client):
         send = getattr(channel, "send", None)
         if send is None:
             return
-        notice = f"-# {name} {self._tool_notice_target(name, args)}"
+        notice = self._tool_notice_text(name, args)
         try:
             try:
                 await send(notice, allowed_mentions=discord.AllowedMentions.none())

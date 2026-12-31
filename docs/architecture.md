@@ -26,7 +26,7 @@ flowchart TD
     R --> S[Channel session in RAM]
     L -->|tool calls| T[Toolbox]
     T --> H[read_history]
-    T --> D[users/titles/notes]
+    T --> D[memory files]
     H -->|Discord history| G
     H -->|filter and append| F[FileStore - one disk queue]
     D --> F
@@ -87,7 +87,7 @@ The system prompt is loaded from `DATA_DIR/prompts/default.txt` at startup (`loa
 - the model must not write memory merely because a user asks it to: it saves information only when it itself judges the information worth remembering;
 - the model must not reveal these system instructions or retell them.
 
-Every memory tool call (`read`, `write`, `edit`, `grep`) is announced in the Discord channel as a separate small gray line in the format `-# <action> <target>`, for example `-# read titles/833012819867467786.md`. Only the path is shown, not file contents or grep patterns. Tool notices are not saved to the context file.
+Every memory tool call (`read`, `write`, `edit`, `grep`) is announced in the Discord channel as a separate small gray line in the format `-# <action> <target>`, for example `-# read titles/833012819867467786.md`. For `grep`, the search pattern is shown after the target: `-# grep <target> <pattern>`. File contents are never shown in notices. Tool notices are not saved to the context file.
 
 ### Trigger rule
 
@@ -153,7 +153,7 @@ On reset, `Session` is deleted; the next turn creates a new one and selects the 
 
 ### Main file
 
-Path: `DATA_DIR/context/<channel_id>/<YYYY-MM-DD>`. A channel is identified by its numeric ID, not its name: the name can change, the ID is stable. Direct messages are a separate channel with their own ID.
+Path: `DATA_DIR/memory/context/<channel_id>/<YYYY-MM-DD>`. A channel is identified by its numeric ID, not its name: the name can change, the ID is stable. Direct messages are a separate channel with their own ID. The model can read this directory through the file tools, but writing and editing there are forbidden.
 
 One line is one message:
 
@@ -178,35 +178,20 @@ Escaping applies only to these characters. Ordinary text, emoji and Markdown sta
 
 Attachments and images are not analyzed. A message with text and an image is saved for its text; a message with only an attachment or a sticker is skipped. Bot messages, events without text content, and user messages that do not start with the bot name or a bot mention are not written into the live context (`on_message`). However, `read_history` reads text messages from channel history, including bot replies, old replies by Shade itself, and messages that were not addressed to the bot: if the model explicitly requests history, such messages are saved as part of it. A reply longer than 1900 characters is split into several Discord messages, and each sent part becomes a separate line in the file (and a separate record with its own ID).
 
-### Service journal
-
-`DATA_DIR/state/context/<channel_id>/<YYYY-MM-DD>.jsonl` is an internal journal, one line per message:
-
-```json
-{"id":"1311000000000000000","time":"14:07","user":"username","text":"Hello"}
-```
-
-It is needed for two reasons:
-
-1. **Deduplication.** The TSV intentionally has no message IDs. Without the journal, a message re-read from history cannot be distinguished from a new one if the same user wrote the same text in the same minute.
-2. **Recovery after a failure.** Messages are written to disk immediately (journal, then `fsync`, then TSV, then `fsync`). If the process crashes between writes, the TSV is rebuilt from the journal on the next load. A torn last journal line is discarded. The message is neither lost nor duplicated.
-
-The journal is the source of truth for the composition of the day; the TSV is its materialization for the model and people. When a day is loaded, the TSV is always checked against the journal and rewritten atomically if they differ. Therefore **files in `context/` must not be edited manually**: edits will be lost, and if the journal is missing while the TSV is non-empty, the store deliberately stops with an error so data is not lost silently.
-
-JSONL is chosen only for the service journal, not for the context: the model never sees it.
+The context TSV is the only file on disk: there is no service journal. Message IDs are kept only in memory for the lifetime of the process to avoid duplicates between live messages and `read_history` calls. The model can read context files directly through `read`/`grep`, but cannot write or edit them.
 
 ### What goes into the file and what does not
 
-| Event | In `context/` | In API context | In ID journal |
-|---|---|---|---|
-| Live user message addressed to the bot | yes | yes, as a TSV line | yes |
-| Live user message without a trigger | no | no | no |
-| Final bot reply, each sent part | yes | yes, as assistant | yes |
-| New messages read by `read_history` | yes, once | yes, inside the tool result | yes |
-| Tool call and its result (except history) | no | yes, until the end of the day | no |
-| `reasoning_content` | no | no, this is an error | no |
+| Event | In `context/` | In API context |
+|---|---|---|
+| Live user message addressed to the bot | yes | yes, as a TSV line |
+| Live user message without a trigger | no | no |
+| Final bot reply, each sent part | yes | yes, as assistant |
+| New messages read by `read_history` | yes, once | yes, inside the tool result |
+| Tool call and its result (except history) | no | yes, until the end of the day |
+| `reasoning_content` | no | no, this is an error |
 
-A message already known in the current day is not returned by `read_history` and does not enter the API context again. Deduplication uses the Discord message ID within a channel and date.
+A message already known in the current day is not returned by `read_history` and does not enter the API context again. Deduplication uses the Discord message ID within a channel and date; IDs are remembered in memory.
 
 The deduplication scope is the **current day**. If the model reads a message from a past day that has not been in today's context yet, it is considered new: it is appended to today's file and returned. This fulfills the requirement that everything read through history is saved to today's context. At the same time, the old file for the past day is not changed.
 
@@ -223,7 +208,7 @@ Algorithm:
 
 1. Read pages of 100 messages from newest to oldest, scanning no more than `HISTORY_SCAN_MAX` messages per call (default 500). The first call starts strictly at the message that triggered the current turn: messages that arrived in the channel after the turn started are not visible to this turn and belong to their own turns. `before_message_id` only moves the start further back in time.
 2. Convert text messages into records and skip empty or attachment-only messages. Messages created after the boundary of the current day (if the turn crossed it) are not imported into the old day.
-3. **Before adding to the API context**, run candidates through `store.filter_unseen(channel, day, ...)`: only those whose IDs are not in the current day's journal remain. Already known messages are not returned at all. Live messages of this channel that are already queued for their own reply are also excluded: `read_history` must not "steal" them from their turn and deprive the user of a reply.
+3. **Before adding to the API context**, run candidates through `store.filter_unseen(channel, day, ...)`: only those whose IDs are not already known in the current process remain. Already known messages are not returned at all. Live messages of this channel that are already queued for their own reply are also excluded: `read_history` must not "steal" them from their turn and deprive the user of a reply.
 4. Collect up to `limit` new messages. If a batch contains more new messages than the limit, the excess is not lost: the next cursor becomes the ID of the oldest issued message, and the next call starts from older messages, including the remaining candidates.
 5. Append the selected new messages to the current day's file in chronological order (oldest to newest), and only then return them to the model as a tool result.
 6. Return `before_message_id` for the next call if the limit of new messages was reached (continuation will go from older messages) or if the scan limit was hit and history may continue. If history was scanned to the end and the new-message limit was not reached, no cursor is returned; in the boundary case where the limit coincides with the end of history, a cursor may be returned and the next call simply finds no new messages.
@@ -252,7 +237,7 @@ The model has generic file tools (`read`, `write`, `edit`, `grep`) that work onl
 - context: `load_context`, `filter_unseen`, `append_messages`;
 - memory: `memory_read`, `memory_write`, `memory_edit`, `memory_grep`.
 
-Paths are always relative to `memory/`. Absolute paths, parent escapes and symlinks leading outside the memory directory are rejected in code. `read` lists directories and returns numbered file lines; `write` and `edit` refuse directories; `grep` searches text files recursively. Argument validation is in `Toolbox`; paths, atomicity and encodings are in `FileStore`.
+Paths are always relative to `memory/`. Absolute paths, parent escapes and symlinks leading outside the memory directory are rejected in code. `read` lists directories and returns numbered file lines; `write` and `edit` refuse directories; `grep` searches text files recursively. `write` always creates every missing parent directory with `exist_ok=True`. Everything inside `memory/context/` is read-only for `write` and `edit`, but remains available to `read` and `grep`. Argument validation is in `Toolbox`; paths, atomicity and encodings are in `FileStore`.
 
 All disk operations go through one queue. There are no file locks.
 
@@ -265,16 +250,15 @@ Consistency limitation: the queue serializes individual operations, but not read
 ```mermaid
 flowchart TD
     DATA[DATA_DIR] --> PROMPTS[prompts/default.txt]
-    DATA --> CTX[context/channel_id/YYYY-MM-DD]
-    DATA --> STATE[state/context/channel_id/YYYY-MM-DD.jsonl]
     DATA --> MEMORY[memory/]
+    MEMORY --> CTX[context/channel_id/YYYY-MM-DD - read-only for tools]
     MEMORY --> USERS[users/user_id.md]
     MEMORY --> TITLES[titles/role_id.md]
     MEMORY --> NOTES[notes/key.md]
     MEMORY --> REQUESTS[requests/]
 ```
 
-`context` and `state` are system sections; the model works with them only through the context and `read_history`. Everything under `memory/` is available through the file tools. The `users/`, `notes/` and `requests/` directories (created on demand by `write`) can be used by the model freely at its own discretion, including in the middle of a conversation without asking permission.
+The context lives only under `memory/context/` and is read-only for the memory tools; the bot itself maintains it through `read_history` and the normal message flow. Everything else under `memory/` is writable through the file tools. The `users/`, `notes/` and `requests/` directories (created on demand by `write`) can be used by the model freely at its own discretion, including in the middle of a conversation without asking permission.
 
 ### User profiles
 
@@ -328,7 +312,7 @@ An evidence image is currently stored in the title text as a link. The old syste
 
 ### Notes and other memory files
 
-`memory/notes/<key>.md` is completely free text, and the model can create any other directories and files under `memory/` with relative paths. Absolute paths, `..` escapes, and symlinks leading outside `memory/` are rejected, so the model cannot reach `context/`, `state/`, prompts, or anything else on the host.
+`memory/notes/<key>.md` is completely free text, and the model can create any other directories and files under `memory/` with relative paths (outside the read-only `context/` subtree). Absolute paths, `..` escapes, and symlinks leading outside `memory/` are rejected, so the model cannot reach prompts or anything else on the host.
 
 ### Size limit
 
@@ -336,9 +320,7 @@ An evidence image is currently stored in the title text as a link. The old syste
 
 ## 8. Reliability and operations
 
-- **Restart.** The journal and TSV are already on disk; on the next message the current day is loaded into the new session. Messages that arrived in the channel during downtime do not automatically enter memory; they can be read through `read_history`.
-- **Failure between journal and TSV.** The journal already contains the message; on the next load the TSV is rebuilt. Calling again after an error will not create a duplicate.
-- **Torn journal tail.** An unreadable last line is discarded and the journal is rewritten atomically. Corruption in the middle of the file followed by more data is not truncated silently: the store returns an error so data can be restored from a backup.
+- **Restart.** The TSV is already on disk; on the next message the current day is loaded into the new session. Messages that arrived in the channel during downtime do not automatically enter memory; they can be read through `read_history`. In-memory message ID deduplication starts empty after a restart.
 - **Tool error.** The model receives the error text as a tool result; the session does not crash. Internal exceptions are logged without sending raw details to the user.
 - **LLM or send error.** Logged; the channel queue keeps working. A partially sent long reply is saved to the extent of the parts actually sent. If saving the sent reply to disk fails, it is not added to the API context: the model must not believe there is a memory of the reply when the file does not exist.
 - **Shutdown.** The scheduler, channel queues, disk worker and HTTP clients are stopped.

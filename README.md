@@ -72,15 +72,14 @@ By default everything lives in `./data` (`DATA_DIR`):
 ```mermaid
 flowchart TD
     DATA[DATA_DIR] --> PROMPTS[prompts/default.txt - system prompt]
-    DATA --> CTX[context/channel_id/YYYY-MM-DD - TSV for the model]
-    DATA --> STATE[state/context/channel_id/YYYY-MM-DD.jsonl - service journal]
     DATA --> MEMORY[memory/ - files available to the model tools]
+    MEMORY --> CONTEXT[context/channel_id/YYYY-MM-DD - TSV for the model; read-only for tools]
     MEMORY --> USERS[users/user_id.md]
     MEMORY --> TITLES[titles/role_id.md]
     MEMORY --> NOTES[notes/key.md]
     MEMORY --> REQUESTS[requests/]
 ```
 
-`context` and `state` form a linked pair. Context files must not be edited manually: on the first access to a day after startup they are checked and, if needed, rebuilt from the service journal. The model can create any directories and files under `memory/` through `read`, `write`, `edit`, and `grep`. See the documentation for details.
+Context files live only under `memory/context/` and are read-only for the model's file tools: `read` and `grep` can access them, `write` and `edit` cannot. There is no service journal; the TSV file is the only on-disk conversation context. The model can create any other directories and files under `memory/` through `read`, `write`, `edit`, and `grep`; `write` automatically creates all parent directories. See the documentation for details.
 
 To back up the data, it is enough to save the whole `DATA_DIR` directory. S3 or another object store can be used only for backups, not as the live database.
