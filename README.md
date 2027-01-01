@@ -4,21 +4,23 @@ Discord bot built on `discord.py` that talks through the DeepSeek API and keeps 
 
 ## Features
 
-- Replies only when a message starts with its name (`shade` or the Russian spelling of the name) or with a mention of the bot, in channels and direct messages.
+- In guild channels, replies only when a message starts with its name (`shade` or the Russian spelling of the name) or with a mention of the bot. In direct messages, replies to any text message.
 - Replies in the language of the person it is talking to.
 - Keeps the working conversation context in memory and resets it at `04:00` in the `TIMEZONE` time zone.
-- Writes messages to `context/<channel_id>/<YYYY-MM-DD>` in the format `HH:MM<TAB>username<TAB>text`.
+- Writes messages to `DATA_DIR/context/<channel_id>/<YYYY-MM-DD>` in the format `HH:MM<TAB>username<TAB>text`.
+- Isolates conversation contexts per channel: each channel has its own session, file and seen-message set. The `context` tool reads the current channel's context for a requested date and cannot choose another channel.
 - Gives the model these tools:
   - `read_history` reads channel history strictly older than the current message, saves only new messages for the current day and returns them once without duplicates; pending live messages are excluded;
-  - `read`, `write`, `edit`, and `grep` work with files and directories only inside `DATA_DIR/memory/`, using relative paths (absolute paths and escapes are rejected);
-  - each memory tool call is announced in the channel as a small gray line such as `-# read titles/833012819867467786.md`.
-- Loads its system prompt from `DATA_DIR/prompts/default.txt` (`{hour}` is replaced with the configured reset hour).
+  - `context` returns the saved context of the current channel for a date in `YYYY-MM-DD` format;
+  - `read`, `write`, `edit`, and `grep` work with files and directories only inside `DATA_DIR/memory/`, using relative paths (absolute paths and escapes are rejected); the whole memory directory is managed by the model;
+  - each tool call is announced in the channel as a small gray line such as `-# read titles/833012819867467786.md`, `-# read_history history`, `-# context 2026-12-29` or `-# grep titles pattern="^# "`; actions inside `users/`, `notes/` and `requests/` are not announced.
+- Loads its system prompt from `DATA_DIR/prompts/default.md` (`{hour}` is replaced with the configured reset hour).
 - Records memory only by its own judgment; it does not write memory just because a user asks it to.
 - Does not use reasoning, images or other modalities: text and function calling only.
 - Limits token use: history limits, document size, tool rounds, per-user message rate and channel queue length.
 - Stores all data locally, without S3 or an external database.
 
-See [docs/architecture.md](docs/architecture.md) for details and rationale.
+See [docs/README.md](docs/README.md) for details and rationale. The entry point is `bot.py`; application code is split into packages under `src/`.
 
 ## Running
 
@@ -59,7 +61,7 @@ In the Discord Developer Portal, enable these privileged intents for the applica
 
 The bot needs these permissions: View Channels, Read Message History and Send Messages. For reading history and replying in a specific channel, it must have these permissions in that channel.
 
-The bot replies only when a text message starts with `shade`, the Russian spelling of the name, or a mention of the bot (`<@bot_id>` or `<@!bot_id>`). The name must be followed by the end of the message or a non-word character, so `shade, hello` and `shade` trigger the bot while `shades` does not. Direct messages follow the same rule. The trigger text stays in the saved message. Messages from other bots, messages without a trigger, empty text and attachments without text are ignored. There are no slash commands yet.
+In guild channels the bot replies only when a text message starts with `shade`, the Russian spelling of the name, or a mention of the bot (`<@bot_id>` or `<@!bot_id>`). The name must be followed by the end of the message or a non-word character, so `shade, hello` and `shade` trigger the bot while `shades` does not. In direct messages the bot replies to any text message from a user. The trigger text stays in the saved message. Messages from other bots, guild messages without a trigger, empty text and attachments without text are ignored. There are no slash commands yet.
 
 ### Model
 
@@ -71,15 +73,15 @@ By default everything lives in `./data` (`DATA_DIR`):
 
 ```mermaid
 flowchart TD
-    DATA[DATA_DIR] --> PROMPTS[prompts/default.txt - system prompt]
-    DATA --> MEMORY[memory/ - files available to the model tools]
-    MEMORY --> CONTEXT[context/channel_id/YYYY-MM-DD - TSV for the model; read-only for tools]
+    DATA[DATA_DIR] --> PROMPTS[prompts/default.md - system prompt]
+    DATA --> CONTEXT[context/channel_id/YYYY-MM-DD - TSV maintained by the bot]
+    DATA --> MEMORY[memory/ - fully managed by the model tools]
     MEMORY --> USERS[users/user_id.md]
     MEMORY --> TITLES[titles/role_id.md]
     MEMORY --> NOTES[notes/key.md]
     MEMORY --> REQUESTS[requests/]
 ```
 
-Context files live only under `memory/context/` and are read-only for the model's file tools: `read` and `grep` can access them, `write` and `edit` cannot. There is no service journal; the TSV file is the only on-disk conversation context. The model can create any other directories and files under `memory/` through `read`, `write`, `edit`, and `grep`; `write` automatically creates all parent directories. See the documentation for details.
+Context files live under `DATA_DIR/context/` outside the memory directory. The model reads the current channel's context through the dedicated `context` tool by date; the memory file tools cannot access context files directly and cannot see other channels. There is no service journal; the TSV file is the only on-disk conversation context. The model can create any directories and files under `memory/` through `read`, `write`, `edit`, and `grep`; `write` automatically creates all parent directories. See the documentation for details.
 
 To back up the data, it is enough to save the whole `DATA_DIR` directory. S3 or another object store can be used only for backups, not as the live database.

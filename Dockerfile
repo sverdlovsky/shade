@@ -5,6 +5,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY bot.py bot.py
+COPY src src
 
 RUN addgroup -g 31541 user
 RUN adduser -DH -u 31541 -G user user
