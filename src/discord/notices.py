@@ -70,8 +70,8 @@ async def send_tool_notice(channel: Any, name: str, args: dict[str, Any]) -> Non
     send = getattr(channel, 'send', None)
     if send is None:
         return
-    notice = format_tool_notice(name, args)
     try:
+        notice = format_tool_notice(name, args)
         try:
             await send(notice, allowed_mentions=discord.AllowedMentions.none())
         except TypeError:
@@ -79,4 +79,4 @@ async def send_tool_notice(channel: Any, name: str, args: dict[str, Any]) -> Non
     except asyncio.CancelledError:
         raise
     except Exception:  # noqa: BLE001 - a notice failure must not break the tool
-        LOG.debug('Failed to send tool notice for %s', name, exc_info=True)
+        LOG.warning('Failed to send tool notice for %s', name, exc_info=True)

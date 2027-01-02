@@ -31,7 +31,8 @@ def _schema(
 
 def build_tool_schemas(config: Config) -> list[dict[str, Any]]:
     history_limit_description = (
-        f'Number of new messages to return, from 1 to {config.history_max_messages}. '
+        f'Number of messages to read from Discord channel history, from 1 to '
+        f'{config.history_max_messages}. '
         f'Default is {min(DEFAULT_HISTORY_LIMIT, config.history_max_messages)}.'
     )
     path_description = (
@@ -41,13 +42,12 @@ def build_tool_schemas(config: Config) -> list[dict[str, Any]]:
     return [
         _schema(
             'history',
-            'Reads the history of the current channel through the Discord API, strictly older than the message '
-            'you are currently answering. Messages of the current day that are already known '
-            'are dropped before reaching the context. New '
-            'messages are saved to the current day\'s file immediately and returned once, '
-            'from oldest to newest. If the result contains before_message_id, pass it '
-            'to the next call to continue with older messages. '
-            + history_limit_description,
+            'Reads up to limit messages of the current channel history through the Discord API, '
+            'strictly older than the message you are currently answering. Messages that are '
+            'already known are dropped before reaching the context. New messages are saved '
+            'to the current day\'s file and returned once, from oldest to newest. If the result '
+            'contains before_message_id, pass it to the next call to continue with older '
+            'messages. ' + history_limit_description,
             {
                 'limit': {
                     'type': 'integer',

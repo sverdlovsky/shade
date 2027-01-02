@@ -10,11 +10,11 @@ Discord bot built on `discord.py` that talks through the DeepSeek API and keeps 
 - Writes messages to `DATA_DIR/context/<channel_id>/<YYYY-MM-DD>` in the format `HH:MM:SS.fffff<TAB>username<TAB>text`; live messages and replies are appended directly, while `history` merges, sorts and rewrites the current day file.
 - Isolates conversation contexts per channel: each channel has its own session, file and seen-message set. The `context` tool reads the current channel's context for a requested date and cannot choose another channel.
 - Gives the model these tools:
-  - `history` reads channel history strictly older than the current message, saves only new messages for the current day and returns them once without duplicates; pending live messages are excluded;
+  - `history` reads up to `limit` channel messages strictly older than the current message, drops messages already in the context, merges the remaining ones into the current day file sorted by time and returns only the new messages once; pending live messages are excluded;
   - `context` returns the saved context of the current channel for a date in `YYYY-MM-DD` format;
   - `create_title` creates a new Discord role with no permissions at the end of the role list, assigns it to the owner and returns the new role ID;
   - `read`, `write`, `edit`, and `grep` work with files and directories only inside `DATA_DIR/memory/`, using relative paths (absolute paths and escapes are rejected); the whole memory directory is managed by the model;
-  - each tool call is announced in the channel as a small gray line such as `-# read titles/833012819867467786.md`, `-# history 10`, `-# context 2026-12-29`, `-# create_title Example` or `-# grep titles pattern="^# "`; actions inside `users/`, `notes/` and `requests/` are not announced.
+  - each tool call is announced in the channel as a small gray line before the tool starts, such as `-# read titles/833012819867467786.md`, `-# history 10`, `-# context 2026-12-29`, `-# create_title Example` or `-# grep titles pattern="^# "`; actions inside `users/`, `notes/` and `requests/` are not announced.
 - Loads its system prompt from `DATA_DIR/prompts/default.md` (`{hour}` is replaced with the configured reset hour and `{date}` with the current memory day date).
 - Records memory only by its own judgment; it does not write memory just because a user asks it to.
 - Does not use reasoning, images or other modalities: text and function calling only.

@@ -108,6 +108,7 @@ class ShadeBot(discord.Client):
             return "Error: tool arguments are not valid JSON."
         if not isinstance(args, dict):
             return "Error: tool arguments must be a JSON object."
+        # The notice goes out before the tool does any work, including history reads.
         await send_tool_notice(ctx.channel, name, args)
         try:
             return await self.toolbox.execute(name, args, ctx)

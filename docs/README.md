@@ -207,21 +207,21 @@ Implemented through `message.channel.history(...)`.
 
 Parameters:
 
-- `limit`: how many new messages to return, from 1 to `HISTORY_MAX_MESSAGES` (default 50, default for a call is 20);
+- `limit`: how many messages to read from Discord channel history, from 1 to `HISTORY_MAX_MESSAGES` (default 50, default for a call is 20). This number is passed directly to `ctx.channel.history(limit=...)` and counts all read messages, including duplicates;
 - `before_message_id`: optional ID, read only messages older than it.
 
 Algorithm:
 
-1. Read pages of 100 messages from newest to oldest, scanning no more than `HISTORY_SCAN_MAX` messages per call (default 500). The first call uses `before=message.created_at` of the message that triggered the current turn, so that message and anything created later do not spend the scan quota. `before_message_id` moves the start further back in time. Bot messages are not filtered out of the search: if the model later requests history from other sources, Shade's own messages can be returned as well.
-2. Convert text messages into records and skip empty or attachment-only messages. Messages created after the boundary of the current day (if the turn crossed it) are not imported into the old day.
-3. **Before adding to the API context**, run candidates through `store.filter_unseen(channel, day, ...)`: only those whose times are not already known remain. Already known messages are not returned at all. Live messages of this channel that are already queued for their own reply are also excluded: `history` must not "steal" them from their turn and deprive the user of a reply.
-4. Collect up to `limit` new messages. If a batch contains more new messages than the limit, the excess is not lost: the next cursor becomes the ID of the oldest issued message, and the next call starts from older messages, including the remaining candidates.
-5. Read the whole current day context file, append the selected history lines, sort all lines lexicographically by the leading time field, deduplicate by time (keeping the first line for equal times), and rewrite the file in `w` mode. Only then return the new messages to the model as a tool result.
-6. Return `before_message_id` for the next call if the limit of new messages was reached (continuation will go from older messages) or if the scan limit was hit and history may continue. If history was scanned to the end and the new-message limit was not reached, no cursor is returned; in the boundary case where the limit coincides with the end of history, a cursor may be returned and the next call simply finds no new messages.
+1. The tool notice is sent before the tool starts, before any history is read.
+2. Read one page of up to `limit` messages from newest to oldest through `ctx.channel.history(limit=limit, before=before, oldest_first=False)`. The first call uses `before=message.created_at` of the message that triggered the current turn, so that message and anything created later are not read. `before_message_id` moves the start further back in time. Bot messages are not filtered out of the search: Shade's own messages can be returned as well.
+3. Convert text messages into records and skip empty or attachment-only messages. Messages created after the boundary of the current day (if the turn crossed it) are not imported into the old day.
+4. Run the candidates through `store.filter_unseen(channel, day, ...)`: only those whose times are not already known remain. Live messages of this channel that are already queued for their own reply are also excluded: `history` must not "steal" them from their turn and deprive the user of a reply.
+5. Read the whole current day context file, append the new history lines, sort all lines lexicographically by the leading time field, deduplicate by time (keeping the first line for equal times), and rewrite the file in `w` mode. Only then return the new messages to the model as a tool result.
+6. Return `before_message_id` for the next call when the full page of `limit` messages was read; continuation will go from older messages. If fewer than `limit` messages were returned, history has ended and no cursor is returned.
 
 The order "save first, return later" matters: if writing to disk fails, the model does not receive messages that are not in memory. If the messages are saved but the next API call fails, they are already in the file and will enter the loaded context after a restart; reading them again will not duplicate them.
 
-The `history` result is plain text: how many messages were scanned, how many are new, the TSV lines themselves and the cursor. Service tool messages (counters, cursor) are not saved in `context/`.
+The `history` result is plain text: how many messages were read, how many are new, the TSV lines themselves and the cursor. Service tool messages (counters, cursor) are not saved in `context/`.
 
 ### The `context` tool
 
@@ -358,8 +358,7 @@ All settings are environment variables; `.env` is not loaded automatically.
 | `DATA_DIR` | `./data` | Directory for all data |
 | `TIMEZONE` | `UTC` | Time zone for file times and the day boundary |
 | `RESET_HOUR` | `4` | Hour of API context reset, 0-23 |
-| `HISTORY_MAX_MESSAGES` | `50` | Maximum new messages per `history` |
-| `HISTORY_SCAN_MAX` | `500` | Maximum scanned messages per call |
+| `HISTORY_MAX_MESSAGES` | `50` | Maximum messages read per `history` call |
 | `MAX_DOCUMENT_CHARS` | `10000` | Memory file size limit |
 | `MAX_TOOL_ROUNDS` | `8` | Tool rounds per message |
 | `USER_RATE_LIMIT_MESSAGES` | `10` | User messages allowed per window |

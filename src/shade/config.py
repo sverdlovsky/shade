@@ -67,7 +67,6 @@ class Config:
     timezone_name: str
     reset_hour: int
     history_max_messages: int
-    history_scan_max: int
     max_document_chars: int
     max_tool_rounds: int
     deepseek_timeout: float
@@ -94,7 +93,6 @@ class Config:
             raise ConfigError(f"Unknown timezone TIMEZONE={timezone_name!r}") from exc
 
         history_max = _env_int("HISTORY_MAX_MESSAGES", 50, minimum=1, maximum=500)
-        history_scan = _env_int("HISTORY_SCAN_MAX", 500, minimum=1, maximum=5000)
 
         return cls(
             discord_token=(os.getenv("DISCORD_TOKEN") or "").strip(),
@@ -106,7 +104,6 @@ class Config:
             timezone_name=timezone_name,
             reset_hour=_env_int("RESET_HOUR", 4, minimum=0, maximum=23),
             history_max_messages=history_max,
-            history_scan_max=history_scan,
             max_document_chars=_env_int("MAX_DOCUMENT_CHARS", 10_000, minimum=100, maximum=100_000),
             max_tool_rounds=_env_int("MAX_TOOL_ROUNDS", 8, minimum=1, maximum=32),
             deepseek_timeout=_env_float("DEEPSEEK_TIMEOUT", 120.0, minimum=1.0),
