@@ -14,6 +14,7 @@ from src.discord.io import (
     typing_if_possible,
 )
 from src.messages.records import MessageRecord, record_from_message, render_record
+from src.shade.prompts import load_system_prompt
 from src.tools.context import ToolContext
 
 if TYPE_CHECKING:
@@ -50,7 +51,7 @@ class ChannelRunner:
     """Sequential queue for a single channel.
 
     Messages and resets in one channel are processed one at a time, so
-    read_history and regular messages cannot append to the same file at once.
+    history and regular messages cannot append to the same file at once.
     """
 
     def __init__(self, bot: "ShadeBot", channel: Any) -> None:
@@ -105,7 +106,7 @@ class ChannelRunner:
                     self._handle_reset()
                 else:
                     # The message has started processing: its fate is now owned
-                    # by this turn, not by read_history.
+                    # by this turn, not by history.
                     self._pending_live_ids.discard(int(job.message.id))
                     await self._handle_message(job.message)
             except asyncio.CancelledError:
@@ -124,8 +125,8 @@ class ChannelRunner:
             old_day = self.session.day
             self.session = None
             LOG.info(
-                "Channel %s: context for %s cleared, next file is %s",
-                getattr(self.channel, "id", "?"),
+                'Channel %s: context for %s cleared, next file is %s',
+                getattr(self.channel, 'id', '?'),
                 old_day.isoformat(),
                 current_day.isoformat(),
             )
@@ -133,9 +134,16 @@ class ChannelRunner:
     async def _ensure_session(self, day: date) -> Session:
         if self.session is not None and self.session.day == day:
             return self.session
+        if self.session is not None:
+            self._handle_reset()
         context_text = await self.bot.store.load_context(self.channel.id, day)
+        system_prompt = load_system_prompt(
+            self.bot.config.data_dir,
+            self.bot.config.reset_hour,
+            day,
+        )
         messages: list[dict[str, Any]] = [
-            {"role": "system", "content": self.bot.system_prompt}
+            {'role': 'system', 'content': system_prompt}
         ]
         if context_text.strip():
             messages.append(
@@ -152,14 +160,14 @@ class ChannelRunner:
 
     async def _handle_message(self, message: discord.Message) -> None:
         day = self.bot.current_day()
-        session = await self._ensure_session(day)
         record = record_from_message(message, self.bot.config.timezone)
         if record is None:
             return
+        session = await self._ensure_session(day)
 
         accepted = await self.bot.store.append_messages(self.channel.id, day, [record])
         if not accepted:
-            # The message was already read through read_history and is already
+            # The message was already read through history and is already
             # in the context. It must not be added to the API context again.
             LOG.debug(
                 "Channel %s: message %s is already in the day's context, skipping",
@@ -179,6 +187,7 @@ class ChannelRunner:
             day=session.day,
             pending_live_ids=self._pending_live_ids,
             history_anchor_id=int(source_message.id),
+            history_anchor_time=source_message.created_at,
         )
         max_rounds = self.bot.config.max_tool_rounds
 

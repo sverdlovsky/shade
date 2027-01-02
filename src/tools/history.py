@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 import discord
 
@@ -20,33 +21,34 @@ DEFAULT_HISTORY_LIMIT = 20
 
 
 class HistoryTool:
-    """Implementation of the read_history tool."""
+    '''Implementation of the history tool.'''
 
     def __init__(self, store: FileStore, config: Config) -> None:
         self.store = store
         self.config = config
 
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> str:
-        limit = args.get("limit", min(DEFAULT_HISTORY_LIMIT, self.config.history_max_messages))
+        limit = args.get('limit', min(DEFAULT_HISTORY_LIMIT, self.config.history_max_messages))
         if isinstance(limit, bool) or not isinstance(limit, int):
-            raise ToolError("Parameter 'limit' must be an integer.")
+            raise ToolError('Parameter "limit" must be an integer.')
         if not 1 <= limit <= self.config.history_max_messages:
             raise ToolError(
-                f"Parameter 'limit' must be between 1 and {self.config.history_max_messages}."
+                f'Parameter "limit" must be between 1 and {self.config.history_max_messages}.'
             )
 
         # The first call reads history strictly older than the message that
-        # started the turn: anything that arrives later is handled by its own turn.
-        before_id = ctx.history_anchor_id
-        before_raw = args.get("before_message_id")
+        # started the turn: anything created at or after its time is already
+        # known and must not spend the scan quota.
+        before: discord.Object | datetime = ctx.history_anchor_time
+        before_raw = args.get('before_message_id')
         if before_raw is not None:
             if isinstance(before_raw, bool):
-                raise ToolError("'before_message_id' must be a string with a numeric ID.")
+                raise ToolError('"before_message_id" must be a string with a numeric ID.')
             before_text = str(before_raw).strip()
             if not ID_RE.fullmatch(before_text):
-                raise ToolError("'before_message_id' must be a numeric message ID.")
+                raise ToolError('"before_message_id" must be a numeric message ID.')
             before_id = min(int(before_text), ctx.history_anchor_id)
-        before: discord.Object | None = discord.Object(id=before_id)
+            before = discord.Object(id=before_id)
 
         collected: list[MessageRecord] = []  # new messages, newest to oldest
         scanned = 0
@@ -65,7 +67,7 @@ class HistoryTool:
                     )
                 ]
             except discord.HTTPException as exc:
-                raise ToolError(f"Failed to read channel history: {exc}") from exc
+                raise ToolError(f'Failed to read channel history: {exc}') from exc
 
             if not batch:
                 exhausted = True
@@ -112,28 +114,28 @@ class HistoryTool:
             # Hit the scan limit: some history may remain.
             next_cursor = oldest_scanned_id
 
-        accepted = await self.store.append_messages(ctx.channel.id, ctx.day, list(reversed(collected)))
+        accepted = await self.store.append_history(ctx.channel.id, ctx.day, list(reversed(collected)))
         day_text = ctx.day.isoformat()
 
         lines = [
-            f"Messages scanned in history: {scanned}.",
-            f"New messages: {len(accepted)}. "
-            f"They are already saved to context/{ctx.channel.id}/{day_text} and shown below once.",
+            f'Messages scanned in history: {scanned}.',
+            f'New messages: {len(accepted)}. ',
+            f'They are already saved to context/{ctx.channel.id}/{day_text} and shown below once.',
         ]
         if accepted:
-            lines.append("")
+            lines.append('')
             lines.extend(render_record(record) for record in accepted)
         else:
             lines.append(
-                "No new text messages: the scanned ones are already in the current "
-                "day's context or contain no text."
+                'No new text messages: the scanned ones are already in the current '
+                'day\'s context or contain no text.'
             )
-        lines.append("")
+        lines.append('')
         if next_cursor is not None:
             lines.append(
-                f"To continue with older messages, call read_history with "
+                f'To continue with older messages, call history with '
                 f'before_message_id="{next_cursor}".'
             )
         else:
-            lines.append("The channel history has ended.")
-        return "\n".join(lines)
+            lines.append('The channel history has ended.')
+        return '\n'.join(lines)

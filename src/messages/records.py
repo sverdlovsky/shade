@@ -8,7 +8,7 @@ import re
 from src.shade.errors import StorageError
 
 ID_RE = re.compile(r"^\d{1,25}$")
-TIME_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+TIME_RE = re.compile(r'^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{5}$')
 
 
 def escape_tsv(value: str) -> str:
@@ -54,8 +54,10 @@ def record_from_message(message: Any, timezone: ZoneInfo) -> MessageRecord | Non
         return None
     author = message.author
     username = getattr(author, "name", None) or str(getattr(author, "id", "unknown"))
-    created_at = message.created_at
-    time_value = created_at.astimezone(timezone).strftime("%H:%M")
+    created_local = message.created_at.astimezone(timezone)
+    # Hundredths of a millisecond give enough resolution to sort lines
+    # lexicographically by their leading timestamp.
+    time_value = f'{created_local:%H:%M:%S}.{created_local.microsecond // 10:05d}'
     return normalize_record(
         MessageRecord(
             id=str(message.id),

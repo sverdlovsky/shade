@@ -6,4 +6,4 @@
 - Follow existing code style, conventions, formatting, and patterns consistently. Standardize on the style already used in the surrounding code; do not introduce a new convention without a clear reason, and keep code consistent across the repository.
 - If you need documentation, start with `docs/README.md` and read only the files relevant to your task.
 - Before finishing work on a component, update the affected documentation and roadmap items as described in `docs/README.md`.
-
+- Use `'` for strings.

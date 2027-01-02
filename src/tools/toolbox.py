@@ -7,6 +7,7 @@ from src.shade.errors import StorageError, ToolError
 from src.storage.store import FileStore
 from src.tools.context import ToolContext
 from src.tools.context_tool import ContextTool
+from src.tools.create_title import CreateTitleTool
 from src.tools.history import HistoryTool
 
 
@@ -16,13 +17,15 @@ class Toolbox:
         self.config = config
         self._history = HistoryTool(store, config)
         self._context = ContextTool(store)
+        self._create_title = CreateTitleTool()
         self._handlers: dict[str, Callable[[dict[str, Any], ToolContext], Awaitable[str]]] = {
-            "read_history": self._history.execute,
-            "context": self._context.execute,
-            "read": self._read,
-            "write": self._write,
-            "edit": self._edit,
-            "grep": self._grep,
+            'history': self._history.execute,
+            'context': self._context.execute,
+            'create_title': self._create_title.execute,
+            'read': self._read,
+            'write': self._write,
+            'edit': self._edit,
+            'grep': self._grep,
         }
 
     async def execute(self, name: str, args: dict[str, Any], ctx: ToolContext) -> str:

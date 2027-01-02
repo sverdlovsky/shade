@@ -14,7 +14,6 @@ from src.discord.triggers import is_addressed_to_bot
 from src.llm.client import LLMClient
 from src.shade.config import Config
 from src.shade.errors import ToolError
-from src.shade.prompts import load_system_prompt
 from src.shade.runner import ChannelRunner
 from src.shade.time_utils import next_reset_at, period_date
 from src.storage.store import FileStore
@@ -36,7 +35,6 @@ class ShadeBot(discord.Client):
         self.llm = LLMClient(config)
         self.toolbox = Toolbox(self.store, config)
         self.tools = build_tool_schemas(config)
-        self.system_prompt = load_system_prompt(config.data_dir, config.reset_hour)
         self.runners: dict[int, ChannelRunner] = {}
         self._reset_task: asyncio.Task[None] | None = None
         self._closed = False

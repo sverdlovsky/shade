@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 
@@ -10,8 +10,9 @@ class ToolContext:
     channel: Any
     day: date
     # Live messages of this channel that are already queued but not yet
-    # processed. read_history must not steal them from their own turn.
+    # processed. history must not steal them from their own turn.
     pending_live_ids: set[int]
-    # ID of the message that started the turn. History is read only strictly
-    # older than it: newer messages belong to later turns.
+    # ID and creation time of the message that started the turn. History is
+    # read only strictly older than it: newer messages belong to later turns.
     history_anchor_id: int
+    history_anchor_time: datetime

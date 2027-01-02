@@ -53,6 +53,13 @@ class FileStore:
             self._context.append_messages, channel_id, day, candidates
         )
 
+    async def append_history(
+        self, channel_id: Any, day: date, candidates: list[MessageRecord]
+    ) -> list[MessageRecord]:
+        return await self._actor.submit(
+            self._context.append_history, channel_id, day, candidates
+        )
+
     async def memory_read(
         self,
         raw_path: str,
